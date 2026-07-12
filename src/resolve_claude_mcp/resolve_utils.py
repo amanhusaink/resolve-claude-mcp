@@ -5,6 +5,7 @@ JSON-serializable Python dicts. Keeps server.py clean.
 
 import base64
 import logging
+import os
 import struct
 import zlib
 from typing import Any
@@ -20,6 +21,61 @@ def _safe(fn, *args, default=None):
     except Exception as e:
         logger.debug("Resolve API call failed (%s): %s", getattr(fn, '__name__', '?'), e)
         return default
+
+
+def validate_rgb_triplet(triplet_str: str, min_val: float = 0.0, max_val: float = 2.0) -> tuple[float, float, float]:
+    """
+    Parse and validate an RGB triplet string like "1.0 1.0 1.0".
+    
+    Raises ValueError if invalid.
+    Returns: (r, g, b) tuple
+    """
+    try:
+        values = triplet_str.strip().split()
+        if len(values) != 3:
+            raise ValueError(f"Expected 3 values, got {len(values)}")
+        
+        r, g, b = map(float, values)
+        
+        if not (min_val <= r <= max_val):
+            raise ValueError(f"R={r} out of range [{min_val}, {max_val}]")
+        if not (min_val <= g <= max_val):
+            raise ValueError(f"G={g} out of range [{min_val}, {max_val}]")
+        if not (min_val <= b <= max_val):
+            raise ValueError(f"B={b} out of range [{min_val}, {max_val}]")
+        
+        return (r, g, b)
+    except ValueError as e:
+        raise ValueError(f"Invalid RGB triplet '{triplet_str}': {e}")
+
+
+def validate_lut_file(lut_path: str) -> str:
+    """
+    Validate that a LUT file exists and is readable.
+    
+    Raises FileNotFoundError if invalid.
+    Returns: normalized path
+    """
+    if not lut_path:
+        raise ValueError("LUT path cannot be empty")
+    
+    abs_path = os.path.abspath(lut_path)
+    
+    if not os.path.exists(abs_path):
+        raise FileNotFoundError(f"LUT file not found: {abs_path}")
+    
+    if not os.path.isfile(abs_path):
+        raise ValueError(f"LUT path is not a file: {abs_path}")
+    
+    if not os.access(abs_path, os.R_OK):
+        raise PermissionError(f"LUT file is not readable: {abs_path}")
+    
+    # Validate common LUT extensions
+    valid_extensions = ('.cube', '.3dl', '.lut', '.luts', '.vf', '.mga')
+    if not any(abs_path.lower().endswith(ext) for ext in valid_extensions):
+        logger.warning(f"LUT file has unusual extension: {abs_path}")
+    
+    return abs_path
 
 
 def folder_to_dict(folder, max_depth: int = 3, max_clips: int = 50, _depth: int = 0) -> dict:
@@ -227,6 +283,18 @@ def node_graph_to_dict(graph) -> dict:
         lut = _safe(graph.GetLUT, i)
         if lut:
             node_info["lut"] = lut
+
+        node_type = _safe(graph.GetNodeType, i)
+        if node_type:
+            node_info["type"] = node_type
+
+        in_nodes = _safe(graph.GetInputList, i, default=[])
+        if in_nodes:
+            node_info["inputs"] = len(in_nodes)
+
+        out_nodes = _safe(graph.GetOutputList, i, default=[])
+        if out_nodes:
+            node_info["outputs"] = len(out_nodes)
 
         result["nodes"].append(node_info)
 

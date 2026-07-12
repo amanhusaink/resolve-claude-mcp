@@ -31,6 +31,8 @@ from .resolve_utils import (
     node_graph_to_dict,
     thumbnail_to_png_bytes,
     safe_serialize,
+    validate_rgb_triplet,
+    validate_lut_file,
 )
 
 logging.basicConfig(
@@ -523,16 +525,23 @@ def set_lut(
     - item_index: 0-based item index (default: 0)
     """
     try:
+        # Validate LUT file before attempting to apply
+        validated_path = validate_lut_file(lut_path)
+        
         item = _get_timeline_item(track_type, track_index, item_index)
         graph = item.GetNodeGraph()
         if graph is None:
             return "No node graph available. Switch to the Color page first."
-        success = graph.SetLUT(node_index, lut_path)
+        success = graph.SetLUT(node_index, validated_path)
         return _ok(
             success,
-            f"LUT applied to node {node_index}: {lut_path}",
-            "Failed to apply LUT. Check that node_index is valid and LUT file exists.",
+            f"LUT applied to node {node_index}: {validated_path}",
+            "Failed to apply LUT. Check that node_index is valid.",
         )
+    except FileNotFoundError as e:
+        return f"Error: {e}"
+    except (ValueError, PermissionError) as e:
+        return f"Error: Invalid LUT file — {e}"
     except Exception as e:
         return f"Error: {e}"
 
@@ -553,13 +562,22 @@ def set_cdl(
 
     Parameters:
     - node_index: 1-based node index
-    - slope: RGB slope as space-separated string (default: "1.0 1.0 1.0")
-    - offset: RGB offset as space-separated string (default: "0.0 0.0 0.0")
-    - power: RGB power as space-separated string (default: "1.0 1.0 1.0")
-    - saturation: Saturation value (default: 1.0)
+    - slope: RGB slope as space-separated string (default: "1.0 1.0 1.0", range: 0.0-2.0)
+    - offset: RGB offset as space-separated string (default: "0.0 0.0 0.0", range: -1.0-1.0)
+    - power: RGB power as space-separated string (default: "1.0 1.0 1.0", range: 0.0-2.0)
+    - saturation: Saturation value (default: 1.0, range: 0.0-2.0)
     - track_type/track_index/item_index: Clip locator
     """
     try:
+        # Validate RGB triplets
+        validate_rgb_triplet(slope, min_val=0.0, max_val=2.0)
+        validate_rgb_triplet(offset, min_val=-1.0, max_val=1.0)
+        validate_rgb_triplet(power, min_val=0.0, max_val=2.0)
+        
+        # Validate saturation
+        if not (0.0 <= saturation <= 2.0):
+            return f"Error: Saturation {saturation} out of range [0.0, 2.0]"
+        
         item = _get_timeline_item(track_type, track_index, item_index)
         cdl_map = {
             "NodeIndex": node_index,
@@ -570,11 +588,13 @@ def set_cdl(
         }
         success = item.SetCDL(cdl_map)
         if success:
-            return f"CDL applied to node {node_index}"
+            return f"CDL applied to node {node_index}: slope={slope}, offset={offset}, power={power}, sat={saturation}"
         return (
             "Failed to apply CDL. Make sure you are on the Color page "
             "and the node_index is valid."
         )
+    except ValueError as e:
+        return f"Error: Invalid CDL parameter — {e}"
     except Exception as e:
         return f"Error: {e}"
 
